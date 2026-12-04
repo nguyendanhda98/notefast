@@ -171,7 +171,9 @@ pub fn register_open_with() {
     let exe_s = exe.to_string_lossy().into_owned();
     let Some(d) = dir() else { return };
     let marker = d.join("registered.txt");
-    if std::fs::read_to_string(&marker).map(|m| m.trim() == exe_s).unwrap_or(false) {
+    // The number changes when registration gains a step, so updated apps redo it once.
+    let stamp = format!("{exe_s}|2");
+    if std::fs::read_to_string(&marker).map(|m| m.trim() == stamp).unwrap_or(false) {
         return;
     }
     let base = r"HKCU\Software\Classes\Applications\noterust.exe";
@@ -191,8 +193,25 @@ pub fn register_open_with() {
     for ext in [".txt", ".log", ".md", ".json", ".xml", ".ini", ".cfg", ".csv", ".yaml", ".yml", ".toml", ".rs"] {
         ok &= reg(format!(r"{base}\SupportedTypes"), Some(ext), String::new());
     }
+    // A Start menu shortcut makes the app findable from Windows search.
+    if let Some(programs) = std::env::var_os("APPDATA").map(|a| PathBuf::from(a).join(r"Microsoft\Windows\Start Menu\Programs")) {
+        let lnk = programs.join("noterust.lnk");
+        let esc = |s: &str| s.replace('\'', "''");
+        let script = format!(
+            "$s=(New-Object -ComObject WScript.Shell).CreateShortcut('{}');$s.TargetPath='{}';$s.IconLocation='{},0';$s.Description='noterust';$s.Save()",
+            esc(&lnk.to_string_lossy()),
+            esc(&exe_s),
+            esc(&exe_s)
+        );
+        ok &= std::process::Command::new("powershell.exe")
+            .args(["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", &script])
+            .creation_flags(0x0800_0000)
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false);
+    }
     if ok {
         let _ = std::fs::create_dir_all(&d);
-        let _ = std::fs::write(&marker, exe_s);
+        let _ = std::fs::write(&marker, stamp);
     }
 }

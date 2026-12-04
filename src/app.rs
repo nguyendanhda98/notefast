@@ -141,6 +141,8 @@ struct App {
     // Cached display values.
     pos: (usize, usize),
     chars: usize,
+    /// Width in pixels of the longest line (only tracked without word wrap).
+    longest_px: i32,
     // Fonts and brushes.
     ui: HFONT,
     ui_bold: HFONT,
@@ -641,6 +643,30 @@ impl App {
                 }
             }
         }
+        self.fix_scrollbars();
+    }
+
+    /// The edit control shows greyed-out scroll bars even when nothing scrolls; hide them then.
+    /// Decided from the text itself, since a hidden bar stops reporting its range.
+    fn fix_scrollbars(&self) {
+        let Some(d) = self.docs.get(self.active) else { return };
+        unsafe {
+            let mut rc: RECT = std::mem::zeroed();
+            SendMessageW(d.edit, EM_GETRECT, 0, &mut rc as *mut RECT as isize);
+            let hdc = GetDC(d.edit);
+            let old = SelectObject(hdc, self.edit_font);
+            let mut tm: TEXTMETRICW = std::mem::zeroed();
+            GetTextMetricsW(hdc, &mut tm);
+            SelectObject(hdc, old);
+            ReleaseDC(d.edit, hdc);
+            let line_h = tm.tmHeight.max(1);
+            let lines = SendMessageW(d.edit, EM_GETLINECOUNT, 0, 0) as i32;
+            let need_v = lines > (rc.bottom - rc.top) / line_h;
+            ShowScrollBar(d.edit, SB_VERT, need_v as i32);
+            if !self.wrap {
+                ShowScrollBar(d.edit, SB_HORZ, (self.longest_px > rc.right - rc.left) as i32);
+            }
+        }
     }
 
     fn create_edit(&self, text: &[u16]) -> Option<HWND> {
@@ -753,8 +779,23 @@ impl App {
     }
 
     fn update_chars(&mut self) {
-        let t = get_text(self.docs[self.active].edit);
+        let edit = self.docs[self.active].edit;
+        let t = get_text(edit);
         let n = t.iter().filter(|&&c| c != 13).count();
+        self.longest_px = 0;
+        if !self.wrap {
+            let longest = t.split(|&c| c == 10).max_by_key(|l| l.len()).unwrap_or(&[]);
+            let line = &longest[..longest.len().min(5000)];
+            unsafe {
+                let hdc = GetDC(edit);
+                let old = SelectObject(hdc, self.edit_font);
+                let mut sz: SIZE = std::mem::zeroed();
+                GetTextExtentPoint32W(hdc, line.as_ptr(), line.len() as i32, &mut sz);
+                SelectObject(hdc, old);
+                ReleaseDC(edit, hdc);
+                self.longest_px = sz.cx + self.s(28);
+            }
+        }
         if n != self.chars {
             self.chars = n;
             self.invalidate_status();
@@ -989,6 +1030,8 @@ impl App {
     fn set_zoom(&mut self, z: u32) {
         self.zoom = z.clamp(10, 500);
         unsafe { self.make_edit_font() };
+        self.update_chars();
+        self.fix_scrollbars();
         self.invalidate_status();
     }
 
@@ -1012,6 +1055,8 @@ impl App {
             self.docs[ix].edit = new;
         }
         self.layout();
+        self.update_chars();
+        self.fix_scrollbars();
         unsafe { SetFocus(self.docs[self.active].edit) };
     }
 
@@ -1538,9 +1583,11 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
         WM_TIMER => {
             KillTimer(hwnd, wparam);
             if wparam == TIMER_STATUS {
+                a.fix_scrollbars();
                 a.update_pos();
             } else if wparam == TIMER_CHARS {
                 a.update_chars();
+                a.fix_scrollbars();
                 a.update_pos();
             }
             0
@@ -1652,6 +1699,7 @@ pub fn run(initial: Vec<PathBuf>) {
             tracking_nc: false,
             pos: (1, 1),
             chars: 0,
+            longest_px: 0,
             ui: null_mut(),
             ui_bold: null_mut(),
             small: null_mut(),

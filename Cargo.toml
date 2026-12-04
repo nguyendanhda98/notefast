@@ -1,6 +1,6 @@
 [package]
 name = "noterust"
-version = "0.2.0"
+version = "0.2.1"
 edition = "2021"
 description = "A fast, tiny Notepad for Windows, written in Rust on plain Win32"
 authors = ["Nguyễn Danh Đa"]
