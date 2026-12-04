@@ -1,6 +1,6 @@
 [package]
 name = "noterust"
-version = "0.1.1"
+version = "0.1.2"
 edition = "2021"
 description = "A fast, lightweight Notepad for Windows built with Rust and GPUI Kit"
 authors = ["Nguyễn Danh Đa"]
@@ -9,7 +9,6 @@ repository = "https://github.com/nguyendanhda98/noterust"
 
 [dependencies]
 gpui-kit = { version = "0.12", default-features = false, features = ["gpui-pre", "component", "assets"] }
-serde_json = "1"
 sha2 = "0.10"
 
 [target.'cfg(windows)'.build-dependencies]

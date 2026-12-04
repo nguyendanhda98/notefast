@@ -1,6 +1,6 @@
 //! Over-the-air updates from GitHub Releases.
 //!
-//! A release must carry two assets: `noterust.exe` and `noterust.exe.sha256`.
+//! The newest release must carry two assets: `noterust.exe` and `noterust.exe.sha256`.
 //! Downloads go through the `curl.exe` that ships with Windows 10+, so the app
 //! needs no HTTP/TLS stack of its own.
 
@@ -23,7 +23,7 @@ static EXE: OnceLock<PathBuf> = OnceLock::new();
 pub struct Release {
     pub version: String,
     exe_url: String,
-    sha_url: Option<String>,
+    sha_url: String,
 }
 
 pub enum Check {
@@ -67,34 +67,32 @@ fn is_newer(candidate: &str, current: &str) -> bool {
     parse(candidate) > parse(current)
 }
 
+/// Finds the newest release by following GitHub's `releases/latest` redirect, which
+/// (unlike the REST API) has no rate limit. It lands on `.../releases/tag/vX.Y.Z`.
 pub fn check() -> Result<Check, String> {
-    let url = format!("https://api.github.com/repos/{REPO}/releases/latest");
-    let body = curl(&[&url]).map_err(|e| {
+    let url = format!("https://github.com/{REPO}/releases/latest");
+    let out = curl(&["-o", "NUL", "-w", "%{url_effective}", &url]).map_err(|e| {
         if e == "not found" {
             "No release has been published yet.".to_string()
         } else {
             e
         }
     })?;
-    let json: serde_json::Value =
-        serde_json::from_slice(&body).map_err(|_| "unexpected reply from GitHub".to_string())?;
-    let tag = json["tag_name"].as_str().ok_or("no release has been published yet")?;
+    let landed = String::from_utf8_lossy(&out).trim().to_string();
+    let tag = landed
+        .split("/releases/tag/")
+        .nth(1)
+        .map(|t| t.trim_matches('/'))
+        .filter(|t| !t.is_empty() && !t.contains('/'))
+        .ok_or("No release has been published yet.")?;
     if !is_newer(tag, VERSION) {
         return Ok(Check::UpToDate);
     }
-    let asset = |name: &str| {
-        json["assets"].as_array().and_then(|a| {
-            a.iter()
-                .find(|x| x["name"].as_str() == Some(name))
-                .and_then(|x| x["browser_download_url"].as_str())
-                .map(str::to_string)
-        })
-    };
-    let exe_url = asset("noterust.exe").ok_or("the release has no noterust.exe file")?;
+    let base = format!("https://github.com/{REPO}/releases/download/{tag}");
     Ok(Check::Available(Release {
         version: tag.trim_start_matches('v').to_string(),
-        exe_url,
-        sha_url: asset("noterust.exe.sha256"),
+        exe_url: format!("{base}/noterust.exe"),
+        sha_url: format!("{base}/noterust.exe.sha256"),
     }))
 }
 
@@ -109,9 +107,8 @@ pub fn install(release: &Release) -> Result<(), String> {
     let exe = exe_path()?;
     let new = exe.with_extension("exe.new");
     let old = exe.with_extension("exe.old");
-    let sha_url = release.sha_url.as_deref().ok_or("the release has no checksum file")?;
 
-    let expected = String::from_utf8_lossy(&curl(&[sha_url])?)
+    let expected = String::from_utf8_lossy(&curl(&[&release.sha_url])?)
         .split_whitespace()
         .next()
         .unwrap_or("")
