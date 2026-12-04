@@ -5,6 +5,7 @@ mod app;
 mod dlg;
 mod file;
 mod find;
+mod install;
 mod update;
 mod util;
 
@@ -33,13 +34,33 @@ fn claim() -> bool {
 
 fn main() {
     let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
+    if args.iter().any(|a| a == "--uninstall") {
+        install::uninstall();
+        return;
+    }
     let restarted = args.iter().any(|a| a == "--restarted");
     let new_window = args.iter().any(|a| a == "--new");
+    let portable = args.iter().any(|a| a == "--portable");
     let paths: Vec<PathBuf> = args
         .into_iter()
-        .filter(|a| a != "--restarted" && a != "--new")
+        .filter(|a| a != "--restarted" && a != "--new" && a != "--portable")
         .map(|a| std::path::absolute(&a).unwrap_or_else(|_| PathBuf::from(a)))
         .collect();
+
+    // A downloaded copy hands over to the installed one, unless it is newer.
+    if !portable && !restarted && !install::is_installed() {
+        if let (Some(exe), Some(v)) = (install::installed_exe(), install::installed_version()) {
+            if exe.exists() && !update::is_newer(update::VERSION, &v) {
+                let mut c = std::process::Command::new(exe);
+                if new_window {
+                    c.arg("--new");
+                }
+                if c.args(&paths).spawn().is_ok() {
+                    return;
+                }
+            }
+        }
+    }
 
     util::load_settings();
     // With "new window" chosen, a later launch is simply its own window.
@@ -63,6 +84,6 @@ fn main() {
     }
 
     update::init();
-    std::thread::spawn(util::register_open_with);
-    app::run(paths);
+    std::thread::spawn(install::register);
+    app::run(paths, !portable && !install::is_installed());
 }

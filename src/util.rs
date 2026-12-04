@@ -114,7 +114,7 @@ pub fn pal(dark: bool) -> Pal {
 
 // ---------------------------------------------------------------- settings
 
-fn dir() -> Option<PathBuf> {
+pub fn dir() -> Option<PathBuf> {
     std::env::var_os("APPDATA").map(|a| PathBuf::from(a).join("noterust"))
 }
 
@@ -161,57 +161,4 @@ pub fn load_recent() -> Vec<PathBuf> {
 pub fn save_recent(list: &[PathBuf]) {
     let text: Vec<String> = list.iter().map(|p| p.to_string_lossy().into_owned()).collect();
     write_file("recent.txt", &text.join("\n"));
-}
-
-/// Lists noterust in Windows' "Open with" menu (per user, no admin rights needed).
-/// Runs once per exe location; the choice of default app stays with the user.
-pub fn register_open_with() {
-    use std::os::windows::process::CommandExt;
-    let Ok(exe) = std::env::current_exe() else { return };
-    let exe_s = exe.to_string_lossy().into_owned();
-    let Some(d) = dir() else { return };
-    let marker = d.join("registered.txt");
-    // The number changes when registration gains a step, so updated apps redo it once.
-    let stamp = format!("{exe_s}|2");
-    if std::fs::read_to_string(&marker).map(|m| m.trim() == stamp).unwrap_or(false) {
-        return;
-    }
-    let base = r"HKCU\Software\Classes\Applications\noterust.exe";
-    let reg = |key: String, name: Option<&str>, value: String| {
-        let mut c = std::process::Command::new("reg.exe");
-        c.args(["add", &key]);
-        match name {
-            Some(n) => c.args(["/v", n]),
-            None => c.arg("/ve"),
-        };
-        c.args(["/d", &value, "/f"]).creation_flags(0x0800_0000);
-        c.status().map(|s| s.success()).unwrap_or(false)
-    };
-    let mut ok = reg(format!(r"{base}\shell\open\command"), None, format!("\"{exe_s}\" \"%1\""));
-    ok &= reg(base.to_string(), Some("FriendlyAppName"), "noterust".into());
-    ok &= reg(format!(r"{base}\DefaultIcon"), None, format!("{exe_s},0"));
-    for ext in [".txt", ".log", ".md", ".json", ".xml", ".ini", ".cfg", ".csv", ".yaml", ".yml", ".toml", ".rs"] {
-        ok &= reg(format!(r"{base}\SupportedTypes"), Some(ext), String::new());
-    }
-    // A Start menu shortcut makes the app findable from Windows search.
-    if let Some(programs) = std::env::var_os("APPDATA").map(|a| PathBuf::from(a).join(r"Microsoft\Windows\Start Menu\Programs")) {
-        let lnk = programs.join("noterust.lnk");
-        let esc = |s: &str| s.replace('\'', "''");
-        let script = format!(
-            "$s=(New-Object -ComObject WScript.Shell).CreateShortcut('{}');$s.TargetPath='{}';$s.IconLocation='{},0';$s.Description='noterust';$s.Save()",
-            esc(&lnk.to_string_lossy()),
-            esc(&exe_s),
-            esc(&exe_s)
-        );
-        ok &= std::process::Command::new("powershell.exe")
-            .args(["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", &script])
-            .creation_flags(0x0800_0000)
-            .status()
-            .map(|s| s.success())
-            .unwrap_or(false);
-    }
-    if ok {
-        let _ = std::fs::create_dir_all(&d);
-        let _ = std::fs::write(&marker, stamp);
-    }
 }
