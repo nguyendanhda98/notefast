@@ -24,7 +24,7 @@ a notepad needs: open a file, edit it, save it.
 cargo build --release
 ```
 
-The executable is `target\release\noterust.exe`. Pass file paths as arguments to open them. `--portable` skips the install offer.
+The executable is `target\release\noterust.exe`. Pass file paths as arguments to open them. A copy that is not installed asks to install first.
 
 ## Releasing an update
 
@@ -32,7 +32,7 @@ The app updates from the latest GitHub Release, which must contain `noterust.exe
 The workflow in `.github/workflows/release.yml` builds and uploads both when a version tag is pushed:
 
 1. Bump `version` in `Cargo.toml` and commit.
-2. `git tag v0.3.0` (the tag must match the version) and `git push origin v0.2.1`.
+2. `git tag v0.3.1` (the tag must match the version) and `git push origin v0.2.1`.
 
 Installed apps then offer the update; it is downloaded, checked against its SHA-256 and applied on restart.
 

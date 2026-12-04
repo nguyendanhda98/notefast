@@ -40,15 +40,14 @@ fn main() {
     }
     let restarted = args.iter().any(|a| a == "--restarted");
     let new_window = args.iter().any(|a| a == "--new");
-    let portable = args.iter().any(|a| a == "--portable");
     let paths: Vec<PathBuf> = args
         .into_iter()
-        .filter(|a| a != "--restarted" && a != "--new" && a != "--portable")
+        .filter(|a| a != "--restarted" && a != "--new")
         .map(|a| std::path::absolute(&a).unwrap_or_else(|_| PathBuf::from(a)))
         .collect();
 
     // A downloaded copy hands over to the installed one, unless it is newer.
-    if !portable && !restarted && !install::is_installed() {
+    if !restarted && !install::is_installed() {
         if let (Some(exe), Some(v)) = (install::installed_exe(), install::installed_version()) {
             if exe.exists() && !update::is_newer(update::VERSION, &v) {
                 let mut c = std::process::Command::new(exe);
@@ -85,5 +84,5 @@ fn main() {
 
     update::init();
     std::thread::spawn(install::register);
-    app::run(paths, !portable && !install::is_installed());
+    app::run(paths, !install::is_installed());
 }

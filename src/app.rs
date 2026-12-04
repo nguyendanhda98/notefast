@@ -29,7 +29,6 @@ const FONTS: [&str; 5] = ["Consolas", "Cascadia Mono", "Courier New", "Segoe UI"
 
 const WM_UPDATE: u32 = WM_APP + 1;
 const WM_OPEN_PATHS: u32 = WM_APP + 2;
-const WM_INSTALL: u32 = WM_APP + 3;
 const TIMER_STATUS: usize = 1;
 const TIMER_CHARS: usize = 2;
 const EDIT_ID: usize = 50;
@@ -1139,40 +1138,36 @@ impl App {
         unsafe { SetFocus(self.docs[self.active].edit) };
     }
 
-    /// Offered once per launch of a copy that is not installed (e.g. one run from Downloads).
-    fn offer_install(&mut self) {
+    /// A copy that is not installed (e.g. run from Downloads) must be installed before use.
+    /// Returns true when the installed copy has been started in its place.
+    fn install_first(&mut self, paths: &[PathBuf]) -> bool {
         let (c, _) = dlg::show(
             self.hwnd,
-            "Install noterust?",
+            "Install noterust",
             vec![
-                "Adds noterust to the Start menu so Windows search finds it, and to Open with.".into(),
+                "noterust will be installed for your account. It is added to the Start menu so Windows search finds it, and to Open with.".into(),
                 "Once installed you can delete the downloaded file.".into(),
             ],
-            &["Install", "Not now"],
+            &["Install", "Cancel"],
             None,
         );
-        if c == 0 {
-            match install::install() {
-                Ok(exe) => {
-                    // Unsaved tabs would be lost, so only hand over when none are dirty.
-                    if self.docs.iter().all(|d| !d.dirty) {
-                        let mut cmd = std::process::Command::new(exe);
-                        cmd.arg("--restarted");
-                        cmd.args(self.docs.iter().filter_map(|d| d.path.clone()));
-                        if cmd.spawn().is_ok() {
-                            self.close_window();
-                            return;
-                        }
-                    }
+        if c != 0 {
+            return false;
+        }
+        match install::install() {
+            Ok(exe) => {
+                let mut cmd = std::process::Command::new(exe);
+                cmd.arg("--restarted").args(paths);
+                if cmd.spawn().is_ok() {
+                    return true;
                 }
-                Err(e) => {
-                    dlg::show(self.hwnd, "Can't install", vec![e], &["Close"], None);
-                }
+                dlg::show(self.hwnd, "Can't install", vec!["The installed copy did not start.".into()], &["Close"], None);
+            }
+            Err(e) => {
+                dlg::show(self.hwnd, "Can't install", vec![e], &["Close"], None);
             }
         }
-        if !self.closing {
-            unsafe { SetFocus(self.docs[self.active].edit) };
-        }
+        false
     }
 
     fn show_default_apps(&mut self) {
@@ -1688,10 +1683,6 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
             }
             0
         }
-        WM_INSTALL => {
-            a.offer_install();
-            0
-        }
         WM_UPDATE => {
             let m = *Box::from_raw(lparam as *mut UpdMsg);
             a.on_update_msg(m);
@@ -1775,6 +1766,12 @@ pub fn run(initial: Vec<PathBuf>, offer_install: bool) {
         let sw = GetSystemMetricsForDpi(SM_CXSCREEN, a.dpi as u32);
         let sh = GetSystemMetricsForDpi(SM_CYSCREEN, a.dpi as u32);
         SetWindowPos(hwnd, null_mut(), (sw - w) / 2, (sh - h) / 2, w, h, SWP_NOZORDER | SWP_FRAMECHANGED);
+        if offer_install {
+            // Nothing else is shown until the app is installed; the installed copy takes over.
+            a.install_first(&initial);
+            DestroyWindow(hwnd);
+            return;
+        }
         DragAcceptFiles(hwnd, 1);
         for p in initial {
             a.open_path(p);
@@ -1784,9 +1781,6 @@ pub fn run(initial: Vec<PathBuf>, offer_install: bool) {
         }
         ShowWindow(hwnd, SW_SHOW);
         a.after_switch();
-        if offer_install {
-            PostMessageW(hwnd, WM_INSTALL, 0, 0);
-        }
 
         let mut msg: MSG = std::mem::zeroed();
         while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
