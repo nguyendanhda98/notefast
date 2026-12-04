@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod instance;
 mod update;
 
 use std::path::{Path, PathBuf};
@@ -35,22 +36,72 @@ const MAX_RECENT: usize = 10;
 
 // ---------------------------------------------------------------- file I/O
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Enc {
+    Utf8,
+    Utf8Bom,
+    Utf16Le,
+    Utf16Be,
+}
+
+impl Enc {
+    fn label(self) -> &'static str {
+        match self {
+            Enc::Utf8 => "UTF-8",
+            Enc::Utf8Bom => "UTF-8 with BOM",
+            Enc::Utf16Le => "UTF-16 LE",
+            Enc::Utf16Be => "UTF-16 BE",
+        }
+    }
+}
+
 struct Loaded {
     text: String,
     crlf: bool,
-    bom: bool,
+    enc: Enc,
+    /// Opened for viewing only, because saving could damage the file.
+    read_only: bool,
 }
 
-fn decode(bytes: Vec<u8>) -> Loaded {
-    let (bom, bytes) = match bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]) {
-        Some(rest) => (true, rest.to_vec()),
-        None => (false, bytes),
+impl Loaded {
+    fn empty() -> Self {
+        // New documents use Windows line endings, like Notepad.
+        Loaded { text: String::new(), crlf: true, enc: Enc::Utf8, read_only: false }
+    }
+}
+
+/// Why a file can't be edited safely.
+#[derive(Clone, Copy)]
+enum Issue {
+    Binary,
+    NotUtf8,
+}
+
+fn decode(bytes: Vec<u8>) -> (Loaded, Option<Issue>) {
+    let (enc, text, issue) = if let Some(rest) = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]) {
+        match String::from_utf8(rest.to_vec()) {
+            Ok(t) => (Enc::Utf8Bom, t, None),
+            Err(e) => (Enc::Utf8Bom, String::from_utf8_lossy(e.as_bytes()).into_owned(), Some(Issue::NotUtf8)),
+        }
+    } else if bytes.starts_with(&[0xFF, 0xFE]) || bytes.starts_with(&[0xFE, 0xFF]) {
+        let le = bytes[0] == 0xFF;
+        let units: Vec<u16> = bytes[2..]
+            .chunks_exact(2)
+            .map(|c| if le { u16::from_le_bytes([c[0], c[1]]) } else { u16::from_be_bytes([c[0], c[1]]) })
+            .collect();
+        let issue = (bytes.len() % 2 != 0).then_some(Issue::NotUtf8);
+        (if le { Enc::Utf16Le } else { Enc::Utf16Be }, String::from_utf16_lossy(&units), issue)
+    } else if bytes.iter().take(8192).any(|&b| b == 0) {
+        (Enc::Utf8, String::from_utf8_lossy(&bytes).into_owned(), Some(Issue::Binary))
+    } else {
+        match String::from_utf8(bytes) {
+            Ok(t) => (Enc::Utf8, t, None),
+            Err(e) => (Enc::Utf8, String::from_utf8_lossy(e.as_bytes()).into_owned(), Some(Issue::NotUtf8)),
+        }
     };
-    let text = String::from_utf8(bytes)
-        .unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned());
     let crlf = text.contains("\r\n");
     let text = if crlf { text.replace("\r\n", "\n") } else { text };
-    Loaded { text, crlf, bom }
+    (Loaded { text, crlf, enc, read_only: false }, issue)
 }
 
 fn recent_file() -> Option<PathBuf> {
@@ -191,7 +242,8 @@ struct Doc {
     path: Option<PathBuf>,
     dirty: bool,
     crlf: bool,
-    bom: bool,
+    enc: Enc,
+    read_only: bool,
     _subs: Vec<Subscription>,
 }
 
@@ -220,6 +272,9 @@ enum InfoAction {
     OpenRepo,
     Install(update::Release),
     Restart,
+    /// Open this file read-only, as text with undecodable bytes replaced.
+    OpenReadOnly(PathBuf),
+    OpenDefaultApps,
 }
 
 struct Notepad {
@@ -247,6 +302,9 @@ impl Notepad {
                 Theme::sync_system_appearance(Some(window), cx);
             }
         });
+        let me = cx.entity().downgrade();
+        let handle = window.window_handle();
+        cx.update_global::<Windows, _>(|w, _| w.0.push((handle, me)));
         let mut this = Self {
             focus: cx.focus_handle(),
             docs: Vec::new(),
@@ -327,7 +385,8 @@ impl Notepad {
             path,
             dirty: false,
             crlf: loaded.crlf,
-            bom: loaded.bom,
+            enc: loaded.enc,
+            read_only: loaded.read_only,
             _subs: vec![on_event, on_notify],
         }
     }
@@ -341,8 +400,7 @@ impl Notepad {
     }
 
     fn new_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        // New documents use Windows line endings, like Notepad.
-        let doc = self.make_doc(Loaded { text: String::new(), crlf: true, bom: false }, None, window, cx);
+        let doc = self.make_doc(Loaded::empty(), None, window, cx);
         self.push_doc(doc, window, cx);
     }
 
@@ -368,9 +426,49 @@ impl Notepad {
             return;
         }
         let loaded = match std::fs::read(&path) {
-            Ok(b) => decode(b),
-            Err(_) => Loaded { text: String::new(), crlf: true, bom: false },
+            Ok(b) => {
+                let (loaded, issue) = decode(b);
+                if let Some(issue) = issue {
+                    self.warn_unsafe(path, issue, window, cx);
+                    return;
+                }
+                loaded
+            }
+            // A file that doesn't exist yet becomes a new document with that name.
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Loaded::empty(),
+            Err(e) => {
+                self.show_info(
+                    "Can't open file",
+                    vec![path.to_string_lossy().into_owned(), e.to_string()],
+                    vec![("Close", InfoAction::Close)],
+                    window,
+                    cx,
+                );
+                return;
+            }
         };
+        self.add_loaded(loaded, path, window, cx);
+    }
+
+    fn warn_unsafe(&mut self, path: PathBuf, issue: Issue, window: &mut Window, cx: &mut Context<Self>) {
+        let why = match issue {
+            Issue::Binary => "This looks like a binary file, not text.",
+            Issue::NotUtf8 => "This file isn't valid UTF-8 text.",
+        };
+        self.show_info(
+            "Open this file?",
+            vec![
+                file_name(&Some(path.clone())),
+                why.into(),
+                "It can be opened read-only; saving over it is disabled so it can't be damaged.".into(),
+            ],
+            vec![("Open read-only", InfoAction::OpenReadOnly(path)), ("Cancel", InfoAction::Close)],
+            window,
+            cx,
+        );
+    }
+
+    fn add_loaded(&mut self, loaded: Loaded, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         let doc = self.make_doc(loaded, Some(path.clone()), window, cx);
         // An untouched empty "Untitled" tab is replaced, like Notepad does.
         let replace_ix = (self.docs.len() == 1
@@ -427,15 +525,26 @@ impl Notepad {
             text = text.replace('\n', "\r\n");
         }
         let mut out = Vec::with_capacity(text.len() + 3);
-        if d.bom {
-            out.extend_from_slice(&[0xEF, 0xBB, 0xBF]);
+        match d.enc {
+            Enc::Utf8 => out.extend_from_slice(text.as_bytes()),
+            Enc::Utf8Bom => {
+                out.extend_from_slice(&[0xEF, 0xBB, 0xBF]);
+                out.extend_from_slice(text.as_bytes());
+            }
+            Enc::Utf16Le | Enc::Utf16Be => {
+                let le = d.enc == Enc::Utf16Le;
+                out.extend_from_slice(if le { &[0xFF, 0xFE] } else { &[0xFE, 0xFF] });
+                for u in text.encode_utf16() {
+                    out.extend_from_slice(&if le { u.to_le_bytes() } else { u.to_be_bytes() });
+                }
+            }
         }
-        out.extend_from_slice(text.as_bytes());
         if std::fs::write(&path, out).is_err() {
             return false;
         }
         self.docs[ix].path = Some(path.clone());
         self.docs[ix].dirty = false;
+        self.docs[ix].read_only = false;
         self.remember(path);
         self.update_title(window);
         cx.notify();
@@ -452,6 +561,7 @@ impl Notepad {
         cx: &mut Context<Self>,
     ) {
         let Some(ix) = self.find_doc(&editor) else { return };
+        let force_dialog = force_dialog || self.docs[ix].read_only;
         if let (Some(p), false) = (self.docs[ix].path.clone(), force_dialog) {
             if self.write(ix, p, window, cx) {
                 if let Some(f) = then {
@@ -581,6 +691,19 @@ impl Notepad {
         );
     }
 
+    fn show_default_apps(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.show_info(
+            "Set as default app",
+            vec![
+                "Windows only lets you choose default apps yourself.".into(),
+                "In Default apps, pick a file type (for example .txt) and choose noterust.".into(),
+            ],
+            vec![("Open Default apps", InfoAction::OpenDefaultApps), ("Close", InfoAction::Close)],
+            window,
+            cx,
+        );
+    }
+
     fn check_updates(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.show_info(
             "Check for updates",
@@ -677,6 +800,16 @@ impl Notepad {
                 cx.notify();
             }
             InfoAction::Install(r) => self.install_update(r, window, cx),
+            InfoAction::OpenReadOnly(path) => {
+                let (mut loaded, _) = decode(std::fs::read(&path).unwrap_or_default());
+                loaded.read_only = true;
+                self.add_loaded(loaded, path, window, cx);
+            }
+            InfoAction::OpenDefaultApps => {
+                let _ = std::process::Command::new("explorer.exe").arg("ms-settings:defaultapps").spawn();
+                self.focus_editor(window, cx);
+                cx.notify();
+            }
             InfoAction::Restart => {
                 RESTART_ON_EXIT.store(true, Ordering::Relaxed);
                 if self.should_close(window, cx) {
@@ -1074,6 +1207,7 @@ impl Notepad {
                     let theme_this = this.clone();
                     let update_this = this.clone();
                     let about_this = this.clone();
+                    let default_this = this.clone();
                     menu.submenu("Theme", window, cx, move |mut m, _, _| {
                         for (label, p) in [
                             ("System default", ThemePref::System),
@@ -1090,6 +1224,9 @@ impl Notepad {
                         m
                     })
                     .separator()
+                    .item(PopupMenuItem::new("Set as default app...").on_click(move |_, window, cx| {
+                        default_this.update(cx, |t, cx| t.show_default_apps(window, cx));
+                    }))
                     .item(PopupMenuItem::new("Check for updates").on_click(move |_, window, cx| {
                         update_this.update(cx, |t, cx| t.check_updates(window, cx));
                     }))
@@ -1216,7 +1353,7 @@ impl Notepad {
             .bg(pal.header)
             .child(cell(format!("Ln {}, Col {}", pos.line + 1, pos.character + 1), Some(96.), 22., false))
             .child(cell(format!("{chars} characters"), Some(208.), 9., true))
-            .child(cell("Plain text".into(), None, 9., true))
+            .child(cell(if d.read_only { "Plain text - read-only" } else { "Plain text" }.into(), None, 9., true))
             .child(cell(format!("{}%", self.zoom), Some(70.), 13., true))
             .child(cell(
                 if d.crlf { "Windows (CRLF)" } else { "Unix (LF)" }.into(),
@@ -1225,7 +1362,7 @@ impl Notepad {
                 true,
             ))
             .child(cell(
-                if d.bom { "UTF-8 with BOM" } else { "UTF-8" }.into(),
+                d.enc.label().into(),
                 Some(146.),
                 12.,
                 true,
@@ -1313,6 +1450,7 @@ impl Render for Notepad {
             .child(
                 div().flex_1().min_h_0().child(
                     Textarea::new(&editor)
+                        .readonly(self.doc().read_only)
                         .appearance(false)
                         .bordered(false)
                         .h(relative(1.))
@@ -1329,6 +1467,65 @@ impl Render for Notepad {
 
 // ---------------------------------------------------------------- app
 
+/// Every open window, so files sent by later launches can be opened in one of them.
+struct Windows(Vec<(AnyWindowHandle, WeakEntity<Notepad>)>);
+impl Global for Windows {}
+
+fn open_external(paths: Vec<PathBuf>, cx: &mut App) {
+    let target = cx.global::<Windows>().0.iter().rev().find_map(|(h, e)| e.upgrade().map(|e| (*h, e)));
+    match target {
+        Some((handle, entity)) => {
+            let _ = handle.update(cx, |_, window, cx| {
+                entity.update(cx, |t, cx| {
+                    for p in paths {
+                        t.open_path(p, window, cx);
+                    }
+                });
+                window.activate_window();
+            });
+        }
+        None => open_window(paths, cx),
+    }
+}
+
+/// Lists noterust in Windows' "Open with" menu (per user, no admin rights needed).
+/// Runs once per exe location; the choice of default app stays with the user.
+fn register_open_with() {
+    let Ok(exe) = std::env::current_exe() else { return };
+    let exe_s = exe.to_string_lossy().into_owned();
+    let Some(marker) = std::env::var_os("APPDATA").map(|a| PathBuf::from(a).join("noterust").join("registered.txt"))
+    else {
+        return;
+    };
+    if std::fs::read_to_string(&marker).map(|m| m.trim() == exe_s).unwrap_or(false) {
+        return;
+    }
+    let base = r"HKCU\Software\Classes\Applications\noterust.exe";
+    let reg = |key: String, name: Option<&str>, value: String| {
+        use std::os::windows::process::CommandExt;
+        let mut c = std::process::Command::new("reg.exe");
+        c.args(["add", &key]);
+        match name {
+            Some(n) => c.args(["/v", n]),
+            None => c.arg("/ve"),
+        };
+        c.args(["/d", &value, "/f"]).creation_flags(0x0800_0000);
+        c.status().map(|s| s.success()).unwrap_or(false)
+    };
+    let mut ok = reg(format!(r"{base}\shell\open\command"), None, format!("\"{exe_s}\" \"%1\""));
+    ok &= reg(base.to_string(), Some("FriendlyAppName"), "noterust".into());
+    ok &= reg(format!(r"{base}\DefaultIcon"), None, format!("{exe_s},0"));
+    for ext in [".txt", ".log", ".md", ".json", ".xml", ".ini", ".cfg", ".csv", ".yaml", ".yml", ".toml", ".rs"] {
+        ok &= reg(format!(r"{base}\SupportedTypes"), Some(ext), String::new());
+    }
+    if ok {
+        if let Some(dir) = marker.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        let _ = std::fs::write(&marker, exe_s);
+    }
+}
+
 fn open_window(initial: Vec<PathBuf>, cx: &mut App) {
     let bounds = Bounds::centered(None, size(px(900.), px(640.)), cx);
     let options = WindowOptions {
@@ -1342,12 +1539,32 @@ fn open_window(initial: Vec<PathBuf>, cx: &mut App) {
 }
 
 fn main() {
+    let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
+    let restarted = args.iter().any(|a| a == "--restarted");
+    let initial: Vec<PathBuf> = args
+        .into_iter()
+        .filter(|a| a != "--restarted")
+        .map(|a| std::path::absolute(&a).unwrap_or_else(|_| PathBuf::from(a)))
+        .collect();
+    let incoming = match instance::start(&initial, restarted) {
+        instance::Start::Exit => return,
+        instance::Start::Primary(rx) => rx,
+    };
     update::init();
     load_theme_pref();
-    let initial: Vec<PathBuf> = std::env::args_os().skip(1).map(PathBuf::from).collect();
+    std::thread::spawn(register_open_with);
 
     gpui_kit::application().with_assets(gpui_kit::assets::Assets).run(move |cx| {
         gpui_kit::init(cx);
+        cx.set_global(Windows(Vec::new()));
+        if let Some(rx) = incoming {
+            cx.spawn(async move |cx| {
+                while let Ok(paths) = rx.recv().await {
+                    let _ = cx.update(|cx| open_external(paths, cx));
+                }
+            })
+            .detach();
+        }
 
         cx.bind_keys([
             KeyBinding::new("ctrl-n", NewTab, None),

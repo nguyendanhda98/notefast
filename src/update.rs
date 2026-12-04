@@ -135,6 +135,6 @@ pub fn install(release: &Release) -> Result<(), String> {
 
 pub fn restart() {
     if let Ok(exe) = exe_path() {
-        let _ = Command::new(exe).spawn();
+        let _ = Command::new(exe).arg("--restarted").spawn();
     }
 }

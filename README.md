@@ -11,6 +11,9 @@ open a file, edit it, save it.
 - Status bar: line and column, character count, line endings, encoding
 - Follows the system light/dark theme (or pick one in the settings menu)
 - Keeps CRLF line endings and UTF-8 BOM when saving
+- One window: opening more files while it runs adds tabs to it
+- Listed in Windows' *Open with* menu; settings menu, *Set as default app*, jumps to Default apps
+- Binary or non-UTF-8 files open read-only (UTF-8, UTF-8 BOM and UTF-16 round-trip safely)
 - Updates itself from GitHub Releases (settings menu, then *Check for updates*)
 
 ## Build
