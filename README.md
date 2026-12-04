@@ -1,8 +1,8 @@
 # noterust
 
-A fast, lightweight Notepad for Windows, written in Rust with [GPUI Kit](https://gpui-kit.com).
-It opens instantly and uses little memory (about 50 MB), and sticks to what a notepad needs:
-open a file, edit it, save it.
+A fast, tiny Notepad for Windows, written in Rust on plain Win32 (no UI framework, no GPU).
+The executable is about 350 KB and uses roughly 2 MB of private memory when idle. It sticks to what
+a notepad needs: open a file, edit it, save it.
 
 ## Features
 
@@ -10,7 +10,8 @@ open a file, edit it, save it.
 - File, Edit and View menus: open, save, recent files, find and replace, go to line, zoom, word wrap, fonts
 - Status bar: line and column, character count, line endings, encoding
 - Follows the system light/dark theme (or pick one in the settings menu)
-- Keeps CRLF line endings and UTF-8 BOM when saving
+- Keeps line endings and the encoding (UTF-8, UTF-8 BOM, UTF-16) when saving
+- Undo is the system edit control's single level, with no redo
 - One window: opening more files while it runs adds tabs to it
 - Listed in Windows' *Open with* menu; settings menu, *Set as default app*, jumps to Default apps
 - Binary or non-UTF-8 files open read-only (UTF-8, UTF-8 BOM and UTF-16 round-trip safely)
@@ -30,7 +31,7 @@ The app updates from the latest GitHub Release, which must contain `noterust.exe
 The workflow in `.github/workflows/release.yml` builds and uploads both when a version tag is pushed:
 
 1. Bump `version` in `Cargo.toml` and commit.
-2. `git tag v0.2.0` (the tag must match the version) and `git push origin v0.2.0`.
+2. `git tag v0.2.1` (the tag must match the version) and `git push origin v0.2.1`.
 
 Installed apps then offer the update; it is downloaded, checked against its SHA-256 and applied on restart.
 
