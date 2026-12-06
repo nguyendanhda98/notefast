@@ -1,6 +1,6 @@
 //! Over-the-air updates from GitHub Releases.
 //!
-//! The newest release must carry two assets: `noterust.exe` and `noterust.exe.sha256`.
+//! The newest release must carry two assets: `notefast.exe` and `notefast.exe.sha256`.
 //! Downloads go through the `curl.exe` that ships with Windows 10+, so the app
 //! needs no HTTP/TLS stack of its own.
 
@@ -13,7 +13,7 @@ use std::{
 
 use sha2::{Digest, Sha256};
 
-pub const REPO: &str = "nguyendanhda98/noterust";
+pub const REPO: &str = "nguyendanhda98/notefast";
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 const NO_WINDOW: u32 = 0x0800_0000;
 
@@ -45,7 +45,7 @@ fn exe_path() -> Result<PathBuf, String> {
 
 fn curl(args: &[&str]) -> Result<Vec<u8>, String> {
     let out = Command::new("curl.exe")
-        .args(["-fsSL", "--max-time", "120", "-A", "noterust-updater"])
+        .args(["-fsSL", "--max-time", "120", "-A", "notefast-updater"])
         .args(args)
         .creation_flags(NO_WINDOW)
         .output()
@@ -91,8 +91,8 @@ pub fn check() -> Result<Check, String> {
     let base = format!("https://github.com/{REPO}/releases/download/{tag}");
     Ok(Check::Available(Release {
         version: tag.trim_start_matches('v').to_string(),
-        exe_url: format!("{base}/noterust.exe"),
-        sha_url: format!("{base}/noterust.exe.sha256"),
+        exe_url: format!("{base}/notefast.exe"),
+        sha_url: format!("{base}/notefast.exe.sha256"),
     }))
 }
 

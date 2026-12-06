@@ -293,7 +293,7 @@ pub fn replace(title: &str, lines: Vec<String>, buttons: &[&str]) {
 pub fn show(parent: HWND, title: &str, lines: Vec<String>, buttons: &[&str], input: Option<&str>) -> (usize, String) {
     unsafe {
         let hinst = GetModuleHandleW(null());
-        let class = wide("noterust.dialog");
+        let class = wide("notefast.dialog");
         let mut wc: WNDCLASSW = std::mem::zeroed();
         if GetClassInfoW(hinst, class.as_ptr(), &mut wc) == 0 {
             wc.lpfnWndProc = Some(proc);

@@ -30,12 +30,12 @@ jobs:
       - name: Checksum
         shell: pwsh
         run: |
-          $hash = (Get-FileHash target/release/noterust.exe -Algorithm SHA256).Hash.ToLower()
-          "$hash  noterust.exe" | Out-File -Encoding ascii target/release/noterust.exe.sha256
+          $hash = (Get-FileHash target/release/notefast.exe -Algorithm SHA256).Hash.ToLower()
+          "$hash  notefast.exe" | Out-File -Encoding ascii target/release/notefast.exe.sha256
 
       - name: Publish release
         uses: softprops/action-gh-release@v2
         with:
           files: |
-            target/release/noterust.exe
-            target/release/noterust.exe.sha256
+            target/release/notefast.exe
+            target/release/notefast.exe.sha256

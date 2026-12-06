@@ -1,30 +1,34 @@
 //! Installing the downloaded exe for the current user (no admin rights): copy it to
-//! %LOCALAPPDATA%\Programs\noterust, add a Start menu shortcut (so Windows search finds
+//! %LOCALAPPDATA%\Programs\notefast, add a Start menu shortcut (so Windows search finds
 //! it), an "Open with" entry and an uninstall entry. The same exe does all of it.
 
 use std::os::windows::process::CommandExt;
 use std::path::PathBuf;
-use std::ptr::null_mut;
+use std::ptr::{null, null_mut};
 
 use windows_sys::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_SZ};
+use windows_sys::Win32::UI::Shell::{SHChangeNotify, SHCNE_ASSOCCHANGED, SHCNF_IDLIST};
 use windows_sys::Win32::UI::WindowsAndMessaging::{MessageBoxW, IDYES, MB_ICONQUESTION, MB_YESNO};
 
 use crate::util::*;
 
 const NO_WINDOW: u32 = 0x0800_0000;
-const UNINSTALL_KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\noterust";
-const APP_KEY: &str = r"HKCU\Software\Classes\Applications\noterust.exe";
+const UNINSTALL_KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\notefast";
+const APP_KEY: &str = r"HKCU\Software\Classes\Applications\notefast.exe";
+/// The file type notefast registers, so files it opens get its icon.
+const PROG_ID: &str = "notefast.File";
+const PROG_KEY: &str = r"HKCU\Software\Classes\notefast.File";
 
 fn install_dir() -> Option<PathBuf> {
-    std::env::var_os("LOCALAPPDATA").map(|a| PathBuf::from(a).join("Programs").join("noterust"))
+    std::env::var_os("LOCALAPPDATA").map(|a| PathBuf::from(a).join("Programs").join("notefast"))
 }
 
 pub fn installed_exe() -> Option<PathBuf> {
-    install_dir().map(|d| d.join("noterust.exe"))
+    install_dir().map(|d| d.join("notefast.exe"))
 }
 
 fn start_menu_link() -> Option<PathBuf> {
-    std::env::var_os("APPDATA").map(|a| PathBuf::from(a).join(r"Microsoft\Windows\Start Menu\Programs\noterust.lnk"))
+    std::env::var_os("APPDATA").map(|a| PathBuf::from(a).join(r"Microsoft\Windows\Start Menu\Programs\notefast.lnk"))
 }
 
 /// Is this process the installed copy?
@@ -35,9 +39,9 @@ pub fn is_installed() -> bool {
     }
 }
 
-/// The version recorded when noterust was last installed, if it was.
+/// The version recorded when notefast was last installed, if it was.
 pub fn installed_version() -> Option<String> {
-    let key = wide(r"Software\Microsoft\Windows\CurrentVersion\Uninstall\noterust");
+    let key = wide(r"Software\Microsoft\Windows\CurrentVersion\Uninstall\notefast");
     let val = wide("DisplayVersion");
     let mut buf = [0u16; 64];
     let mut size = std::mem::size_of_val(&buf) as u32;
@@ -83,20 +87,27 @@ pub fn register() {
     let Some(d) = dir() else { return };
     let marker = d.join("registered.txt");
     // The number changes when registration gains a step, so updated apps redo it once.
-    let stamp = format!("{exe_s}|3|{}", crate::update::VERSION);
+    let stamp = format!("{exe_s}|4|{}", crate::update::VERSION);
     if std::fs::read_to_string(&marker).map(|m| m.trim() == stamp).unwrap_or(false) {
         return;
     }
     let mut ok = reg_add(&format!(r"{APP_KEY}\shell\open\command"), None, &format!("\"{exe_s}\" \"%1\""));
-    ok &= reg_add(APP_KEY, Some("FriendlyAppName"), "noterust");
+    ok &= reg_add(APP_KEY, Some("FriendlyAppName"), "notefast");
     ok &= reg_add(&format!(r"{APP_KEY}\DefaultIcon"), None, &format!("{exe_s},0"));
+    // A ProgID of our own (with the icon) listed under each extension: once the user picks
+    // notefast as the default, Explorer shows this icon on those files.
+    ok &= reg_add(&format!(r"{PROG_KEY}\shell\open\command"), None, &format!("\"{exe_s}\" \"%1\""));
+    ok &= reg_add(PROG_KEY, None, "notefast file");
+    ok &= reg_add(PROG_KEY, Some("FriendlyTypeName"), "notefast file");
+    ok &= reg_add(&format!(r"{PROG_KEY}\DefaultIcon"), None, &format!("{exe_s},0"));
     for ext in [".txt", ".log", ".md", ".json", ".xml", ".ini", ".cfg", ".csv", ".yaml", ".yml", ".toml", ".rs"] {
         ok &= reg_add(&format!(r"{APP_KEY}\SupportedTypes"), Some(ext), "");
+        ok &= reg_add(&format!(r"HKCU\Software\Classes\{ext}\OpenWithProgids"), Some(PROG_ID), "");
     }
-    // The uninstall entry puts noterust in Settings > Apps.
+    // The uninstall entry puts notefast in Settings > Apps.
     let install_dir = exe.parent().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
     for (name, value) in [
-        ("DisplayName", "noterust".to_string()),
+        ("DisplayName", "notefast".to_string()),
         ("DisplayVersion", crate::update::VERSION.to_string()),
         ("Publisher", AUTHOR.to_string()),
         ("InstallLocation", install_dir),
@@ -111,7 +122,7 @@ pub fn register() {
     if let Some(lnk) = start_menu_link() {
         let esc = |s: &str| s.replace('\'', "''");
         let script = format!(
-            "$s=(New-Object -ComObject WScript.Shell).CreateShortcut('{}');$s.TargetPath='{}';$s.IconLocation='{},0';$s.Description='noterust';$s.Save()",
+            "$s=(New-Object -ComObject WScript.Shell).CreateShortcut('{}');$s.TargetPath='{}';$s.IconLocation='{},0';$s.Description='notefast';$s.Save()",
             esc(&lnk.to_string_lossy()),
             esc(&exe_s),
             esc(&exe_s)
@@ -123,21 +134,23 @@ pub fn register() {
             .map(|s| s.success())
             .unwrap_or(false);
     }
+    // Tell Explorer the associations changed so icons are redrawn.
+    unsafe { SHChangeNotify(SHCNE_ASSOCCHANGED as i32, SHCNF_IDLIST, null(), null()) };
     if ok {
         let _ = std::fs::create_dir_all(&d);
         let _ = std::fs::write(&marker, stamp);
     }
 }
 
-/// `noterust.exe --uninstall`, started from Settings > Apps.
+/// `notefast.exe --uninstall`, started from Settings > Apps.
 pub fn uninstall() {
-    let text = wide("Remove noterust from this PC?\n\nYour downloaded copy, if any, is not touched.");
-    let title = wide("noterust");
+    let text = wide("Remove notefast from this PC?\n\nYour downloaded copy, if any, is not touched.");
+    let title = wide("notefast");
     let answer = unsafe { MessageBoxW(null_mut(), text.as_ptr(), title.as_ptr(), MB_YESNO | MB_ICONQUESTION) };
     if answer != IDYES {
         return;
     }
-    for key in [UNINSTALL_KEY, APP_KEY] {
+    for key in [UNINSTALL_KEY, APP_KEY, PROG_KEY] {
         let _ = std::process::Command::new("reg.exe").args(["delete", key, "/f"]).creation_flags(NO_WINDOW).status();
     }
     if let Some(lnk) = start_menu_link() {

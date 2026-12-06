@@ -115,7 +115,7 @@ pub fn pal(dark: bool) -> Pal {
 // ---------------------------------------------------------------- settings
 
 pub fn dir() -> Option<PathBuf> {
-    std::env::var_os("APPDATA").map(|a| PathBuf::from(a).join("noterust"))
+    std::env::var_os("APPDATA").map(|a| PathBuf::from(a).join("notefast"))
 }
 
 fn write_file(name: &str, text: &str) {

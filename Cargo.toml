@@ -1,11 +1,11 @@
 [package]
-name = "noterust"
-version = "0.3.1"
+name = "notefast"
+version = "0.3.2"
 edition = "2021"
 description = "A fast, tiny Notepad for Windows, written in Rust on plain Win32"
 authors = ["Nguyễn Danh Đa"]
 license = "MIT"
-repository = "https://github.com/nguyendanhda98/noterust"
+repository = "https://github.com/nguyendanhda98/notefast"
 
 [dependencies]
 sha2 = { version = "0.10", default-features = false }

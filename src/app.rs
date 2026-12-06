@@ -20,7 +20,7 @@ use crate::file::{self, Enc, Issue, Loaded};
 use crate::util::*;
 use crate::{dlg, find, install, update};
 
-const CLASS: &str = "noterust.main";
+const CLASS: &str = "notefast.main";
 const TITLE_H: i32 = 42;
 const MENU_H: i32 = 34;
 const STATUS_H: i32 = 34;
@@ -759,7 +759,7 @@ impl App {
 
     fn update_title(&self) {
         let d = &self.docs[self.active];
-        let t = wide(&format!("{}{} - noterust", if d.dirty { "*" } else { "" }, file_name(&d.path)));
+        let t = wide(&format!("{}{} - notefast", if d.dirty { "*" } else { "" }, file_name(&d.path)));
         unsafe { SetWindowTextW(self.hwnd, t.as_ptr()) };
     }
 
@@ -987,7 +987,7 @@ impl App {
             self.select_tab(ix);
         }
         let name = file_name(&self.docs[ix].path);
-        let (choice, _) = dlg::show(self.hwnd, "noterust", vec![format!("Do you want to save changes to {name}?")], &["Save", "Don't save", "Cancel"], None);
+        let (choice, _) = dlg::show(self.hwnd, "notefast", vec![format!("Do you want to save changes to {name}?")], &["Save", "Don't save", "Cancel"], None);
         match choice {
             0 => self.save_doc(ix, false),
             1 => true,
@@ -1124,7 +1124,7 @@ impl App {
     fn show_about(&mut self) {
         let (c, _) = dlg::show(
             self.hwnd,
-            "noterust",
+            "notefast",
             vec![format!("Version {}", update::VERSION), format!("Author: {AUTHOR}"), format!("Repository: {}", repo_url()), format!("License: {LICENSE}")],
             &["Open repository", "Close"],
             None,
@@ -1143,9 +1143,9 @@ impl App {
     fn install_first(&mut self, paths: &[PathBuf]) -> bool {
         let (c, _) = dlg::show(
             self.hwnd,
-            "Install noterust",
+            "Install notefast",
             vec![
-                "noterust will be installed for your account. It is added to the Start menu so Windows search finds it, and to Open with.".into(),
+                "notefast will be installed for your account. It is added to the Start menu so Windows search finds it, and to Open with.".into(),
                 "Once installed you can delete the downloaded file.".into(),
             ],
             &["Install", "Cancel"],
@@ -1174,7 +1174,7 @@ impl App {
         let (c, _) = dlg::show(
             self.hwnd,
             "Set as default app",
-            vec!["Windows only lets you choose default apps yourself.".into(), "In Default apps, pick a file type (for example .txt) and choose noterust.".into()],
+            vec!["Windows only lets you choose default apps yourself.".into(), "In Default apps, pick a file type (for example .txt) and choose notefast.".into()],
             &["Open Default apps", "Close"],
             None,
         );
@@ -1212,7 +1212,7 @@ impl App {
     fn on_update_msg(&mut self, m: UpdMsg) {
         match m {
             UpdMsg::Checked(Ok(update::Check::UpToDate)) => {
-                dlg::replace("You're up to date", vec![format!("noterust {} is the latest version.", update::VERSION)], &["Close"])
+                dlg::replace("You're up to date", vec![format!("notefast {} is the latest version.", update::VERSION)], &["Close"])
             }
             UpdMsg::Checked(Ok(update::Check::Available(r))) => {
                 if dlg::is_open() {
@@ -1223,7 +1223,7 @@ impl App {
             UpdMsg::Checked(Err(e)) => dlg::replace("Couldn't check for updates", vec![e], &["Close"]),
             UpdMsg::Installed(Ok(()), v) => {
                 self.upd_installed = true;
-                dlg::replace("Update installed", vec![format!("Restart noterust to start version {v}.")], &["Restart now", "Later"]);
+                dlg::replace("Update installed", vec![format!("Restart notefast to start version {v}.")], &["Restart now", "Later"]);
             }
             UpdMsg::Installed(Err(e), _) => dlg::replace("Update failed", vec![e], &["Close"]),
         }
@@ -1342,7 +1342,7 @@ impl App {
                 sep(m);
                 add(m, DEFAULT_APP, "Set as default app...", 0);
                 add(m, CHECK_UPDATE, "Check for updates", 0);
-                add(m, ABOUT, "About noterust", 0);
+                add(m, ABOUT, "About notefast", 0);
             }
         }
         let mut pt = POINT { x: if align == TPM_RIGHTALIGN { r.right } else { r.left }, y: r.bottom };
@@ -1749,7 +1749,7 @@ pub fn run(initial: Vec<PathBuf>, offer_install: bool) {
         std::mem::forget(a);
         let a = app();
 
-        let title = wide("noterust");
+        let title = wide("notefast");
         let hwnd = CreateWindowExW(0, class.as_ptr(), title.as_ptr(), WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, null_mut(), null_mut(), hinst, null());
         if hwnd.is_null() {
             return;

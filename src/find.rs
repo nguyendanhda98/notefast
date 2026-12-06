@@ -290,7 +290,7 @@ pub fn show(parent: HWND, replace: bool, prefill: Option<String>) {
     unsafe {
         if ST.is_null() {
             let hinst = GetModuleHandleW(null());
-            let class = wide("noterust.find");
+            let class = wide("notefast.find");
             let mut wc: WNDCLASSW = std::mem::zeroed();
             wc.lpfnWndProc = Some(proc);
             wc.hInstance = hinst;

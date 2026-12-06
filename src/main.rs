@@ -20,7 +20,7 @@ use util::wide;
 
 /// Takes the process-wide mutex. The handle is leaked on purpose: it lives as long as we do.
 fn claim() -> bool {
-    let name = wide("Local\noterust-single-instance");
+    let name = wide("Local\notefast-single-instance");
     unsafe {
         let h = CreateMutexW(null(), 0, name.as_ptr());
         if !h.is_null() && GetLastError() == ERROR_ALREADY_EXISTS {
