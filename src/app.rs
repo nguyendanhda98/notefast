@@ -683,6 +683,9 @@ impl App {
                 return None;
             }
             SendMessageW(edit, EM_SETLIMITTEXT, 0, 0);
+            if self.wrap {
+                SendMessageW(edit, EM_SETWORDBREAKPROC, 0, word_break as *const () as usize as isize);
+            }
             SendMessageW(edit, WM_SETFONT, self.edit_font as usize, 0);
             let m = self.s(14) as isize;
             SendMessageW(edit, EM_SETMARGINS, (EC_LEFTMARGIN | EC_RIGHTMARGIN) as usize, m | (m << 16));
@@ -1432,6 +1435,61 @@ impl App {
 }
 
 // ---------------------------------------------------------------- window procedures
+
+/// Word-wrap break rules. Windows only breaks lines at plain spaces, so text pasted with no-break or
+/// other Unicode spaces (U+00A0, U+202F, ...) was cut in the middle of words. Treat them all as spaces.
+unsafe extern "system" fn word_break(text: *mut u16, current: i32, count: i32, code: i32) -> i32 {
+    if text.is_null() || count <= 0 {
+        return 0;
+    }
+    let s = std::slice::from_raw_parts(text, count as usize);
+    let n = count;
+    let sp = |i: i32| matches!(s[i as usize], 32 | 9 | 10 | 13 | 0xA0 | 0x2000..=0x200B | 0x202F | 0x205F | 0x3000);
+    let mut i = current.clamp(0, n);
+    match code {
+        2 => (i < n && sp(i)) as i32, // WB_ISDELIMITER
+        0 => {
+            // WB_LEFT: start of the word at or before `current`
+            if i > 0 {
+                i -= 1;
+            }
+            if sp(i) {
+                while i > 0 && sp(i) {
+                    i -= 1;
+                }
+                if i == 0 && sp(0) {
+                    return 0;
+                }
+            }
+            while i > 0 && !sp(i) {
+                i -= 1;
+            }
+            if sp(i) {
+                i += 1;
+            }
+            i
+        }
+        _ => {
+            // WB_RIGHT: start of the next word
+            if i > 0 {
+                i -= 1;
+            }
+            if i < n && sp(i) {
+                while i < n && sp(i) {
+                    i += 1;
+                }
+            } else {
+                while i < n && !sp(i) {
+                    i += 1;
+                }
+                while i < n && sp(i) {
+                    i += 1;
+                }
+            }
+            i
+        }
+    }
+}
 
 unsafe extern "system" fn edit_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     let old = OLD_EDIT_PROC;

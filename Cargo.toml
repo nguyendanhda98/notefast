@@ -1,6 +1,6 @@
 [package]
 name = "notefast"
-version = "0.3.2"
+version = "0.3.3"
 edition = "2021"
 description = "A fast, tiny Notepad for Windows, written in Rust on plain Win32"
 authors = ["Nguyễn Danh Đa"]
